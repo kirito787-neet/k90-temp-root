@@ -57,9 +57,11 @@ if is_root; then
 else
     [ "$NO_EXPLOIT" = 1 ] && die "无 root 且指定了 --no-exploit"
     if ! sh_ "ls $TIMER" | grep -q timer2; then
-        [ -f "$SELFDIR/timer2" ] || die "设备上没有 $TIMER，本地也没有 timer2 可推"
-        say "推送 timer2"
-        "$ADB" push "$SELFDIR/timer2" "$TIMER" >/dev/null || die "push 失败"
+        SRC="$SELFDIR/timer2"
+        [ -f "$SRC" ] || SRC="$SELFDIR/poc/cve-2026-98260/timer/timer_myron"
+        [ -f "$SRC" ] || die "设备上没有 $TIMER，本地也没有 timer（找过 $SELFDIR/timer2 和 poc/cve-2026-98260/timer/timer_myron）"
+        say "推送利用程序：$SRC"
+        "$ADB" push "$SRC" "$TIMER" >/dev/null || die "push 失败"
         sh_ "chmod 755 $TIMER"
     fi
     say "执行 timer2 fake（失败会 park 并持有 zombie，只能重启清，别 kill）"

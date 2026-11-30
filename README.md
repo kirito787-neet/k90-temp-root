@@ -1,5 +1,9 @@
 # K90 Pro Max 免解锁临时 root —— 可行性与执行手册
 
+**当前状态：已落地。** 在 BL 上锁、不解锁、不写任何只读分区的前提下拿到了
+`uid=0` + KernelSU LKM，并对普通应用隐藏。硬重启后 root 消失（只活在内存里），
+重跑一条 `bash arm.sh` 即可回到这个状态。
+
 | KernelSU 主页 | 隐藏效果（Ruru v1.1.1） |
 |---|---|
 | ![KernelSU](docs/img/ksu-home.png) | ![Ruru](docs/img/ruru-clean.png) |
@@ -8,7 +12,21 @@
 `6.12.69-android16-6-g43b5ab7e247d`，SELinux 强制执行为开启；右侧检测器除「开发者选项 /
 USB 调试」两项（adb 本身带来的）之外全绿。截图对应的版本、命令与踩坑记录见第七、八节。
 
-## 最终结果（2026-11-18 21:28 实测）
+## 从这里开始
+
+| 要做的事 | 去哪 |
+|---|---|
+| 现在就复现一遍 | `bash arm.sh`（第七节有完整命令和验收判据） |
+| 把这件事交给另一个 AI | [`AI-ROOT-GUIDE.md`](AI-ROOT-GUIDE.md)，含可直接粘贴的提示词 |
+| 搞清为什么走这条路 | 第一~三节（五条路径矩阵、已排除的 12 条、备选阶梯） |
+| 查模块冲突 | 第八节（11 个模块该开还是该关） |
+| 看目录结构 | 第九节 |
+
+## 最终结果（2026-11-18 21:28 实测，第一条链）
+
+> 这是 11-18 的第一条链：`e98260 --target cred`，只改 `cred->uid`，`CapEff=0`、SELinux Unconfined 但
+> 无 capability，装不了模块。11-19 之后已换成第七节的 `timer2 fake`（fake cred + full caps →
+> `ksud late-load`），本节保留作过程记录。
 
 **临时 root 达成。** 通过 `com.k90.root`（绪山真寻一键root-k90PM）内置的 CVE-2026-98260
 利用链，改了参数后成功：
@@ -128,9 +146,9 @@ kill 其他 uid / 加载内核模块 全部不行**。`ctl.*` 属性只能由 in
 `/data/misc` `/data/system` `/data/vendor` `/metadata` 全部不可写。
 所以离线逆向 kgsl 也拿不到镜像，只能从官方 ROM 包里取。
 
-### 当前卡点
+### 当时的卡点（2026-12-01 已绕过，保留作分析记录）
 
-要拿到 uid 0，只剩两条路，都要求「Adreno 840 / binder v8 驱动的未修复 LPE」：
+11-18 的判断是：要拿到 uid 0，只剩两条路，都要求「Adreno 840 / binder v8 驱动的未修复 LPE」：
 
 1. **kgsl**（Adreno 840 v2）—— 高通 GPU 驱动是历史上 CVE 最密集的子系统，但在
    `6.12.69 + 2026-09-08 编译 + 2026-10 补丁` 这个组合上，公开 PoC 为 0。
@@ -138,8 +156,12 @@ kill 其他 uid / 加载内核模块 全部不行**。`ctl.*` 属性只能由 in
    过 `init_on_alloc` 布局。按单人投入估，**数周量级**。
 2. **binder v8 驱动** —— 同理，且 binder 驱动被 Google 常年加固，近几年没有可用的公开链。
 
-两条路的失败模式都是 `BUG_ON_DATA_CORRUPTION` → panic → 硬重启，直接违反「不得重启」。
-这就是本方案的物理上限，不是工程量的问题。
+这两条路的失败模式都是 `BUG_ON_DATA_CORRUPTION` → panic → 硬重启。
+
+**结论修正**：真正的突破口不是 kgsl 也不是 binder，而是 **POSIX CPU timer 的 UAF
+（CVE-2026-98260）**——它不在 11-18 那份攻击面表里，因为 `surface_probe` 只测了
+`open/socket/syscall` 入口，而这条链走的是 `timer_create + 进程 fork` 的纯逻辑路径。
+11-19 用公开 PoC 的 `timer fake` 命中，详见第七节。
 
 ### 0.1 第二轮穷举（又排掉 8 条，全部有实测证据）
 
@@ -247,8 +269,8 @@ selinux 3 / fastboot 2 / adb.exe 6           →  有 adb+fastboot 调用
 
 ```bash
 cd H:/shuaji/k90-temp-root
-python verify.py --baseline     # 已跑，基线在 out/verify_baseline.json
-python recon.py                 # 指纹 + 加固面，out/recon.json
+python scripts/verify.py --baseline     # 已跑，基线在 out/verify_baseline.json
+python scripts/recon.py                 # 指纹 + 加固面，out/recon.json
 ```
 
 关键基线值（已记录）：`uptime=1331s`、`flash.locked=1`、`vbstate=green`、`n_packages=902`。
@@ -257,15 +279,15 @@ python recon.py                 # 指纹 + 加固面，out/recon.json
 ### Phase 2 —— 把 shell 域的能力拉满（10 分钟，100% 成功）
 
 作用：这是唯一确定能拿到的东西，也是 Phase 3 失败后的落脚点。先把能拿的全拿了，
-再去赌那 1~3%。
+再去赌那 1~3%（11-19 之后已不需要赌，这条退化为"没有 root 时的等效能力方案"）。
 
 ```bash
-python adbplus.py baseline                          # 看边界：能做什么、不能做什么
-python adbplus.py audit                             # 列出可冻结的预装
-python adbplus.py grant  --pkg <你的包名>            # 批量授予运行时权限
-python adbplus.py appops --pkg <你的包名>            # 放开 SYSTEM_ALERT_WINDOW / 后台 / 安装
-python adbplus.py freeze --pkg com.miui.video       # 冻结预装，可逆
-python adbplus.py wireless on                       # 切无线调试，脱离 USB
+python scripts/adbplus.py baseline                          # 看边界：能做什么、不能做什么
+python scripts/adbplus.py audit                             # 列出可冻结的预装
+python scripts/adbplus.py grant  --pkg <你的包名>            # 批量授予运行时权限
+python scripts/adbplus.py appops --pkg <你的包名>            # 放开 SYSTEM_ALERT_WINDOW / 后台 / 安装
+python scripts/adbplus.py freeze --pkg com.miui.video       # 冻结预装，可逆
+python scripts/adbplus.py wireless on                       # 切无线调试，脱离 USB
 ```
 
 这一步能实际拿到的东西（已实测确认）：
@@ -288,20 +310,24 @@ python adbplus.py wireless on                       # 切无线调试，脱离 U
 作用：`surface_probe` 逐项 `open/socket/syscall`，把 errno 打出来。**一个 EPERM 就说明这条面
 从 shell 域进不去**，省下几十小时白工。
 
-装 NDK（约 1.3GB，一次性）：
+NDK 本机已就位：`ndk/android-ndk-r27c`（r27c，`Pkg.Revision = 27.2.12479018`，3GB，已 gitignore）。
+`scripts/build.sh` **不会**去仓库目录找工具链，它找的是 `$LOCALAPPDATA/Android/Sdk/ndk/*`，
+而那个目录在本机不存在——所以必须显式给 `ANDROID_NDK_HOME`：
+
+```bash
+cd H:/shuaji/k90-temp-root/src
+export ANDROID_NDK_HOME=H:/shuaji/k90-temp-root/ndk/android-ndk-r27c
+../scripts/build.sh surface_probe.c        # 产物落 src/surface_probe，静态 aarch64
+cd .. && python scripts/lpe_harness.py probe
+```
+
+换一台机器才需要重装 NDK：
 
 ```bash
 "$LOCALAPPDATA/Android/Sdk/cmdline-tools/latest/bin/sdkmanager.bat" "ndk;27.2.12479018"
-# 或者
-curl -L -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r27c-windows.zip
-unzip /tmp/ndk.zip -d "$LOCALAPPDATA/Android/Sdk/"
-export ANDROID_NDK_HOME="$LOCALAPPDATA/Android/Sdk/android-ndk-r27c"
-```
-
-```bash
-cd H:/shuaji/k90-temp-root
-./build.sh surface_probe.c
-python lpe_harness.py probe
+# 或者直接下压缩包
+curl -L -o ndk.zip https://dl.google.com/android/repository/android-ndk-r27c-windows.zip
+unzip ndk.zip -d ndk/ && export ANDROID_NDK_HOME="$PWD/ndk/android-ndk-r27c"
 ```
 
 预期输出形如（`OK` 越多面越宽）：
@@ -345,10 +371,10 @@ uid=2000 euid=2000
 立刻判 panic 并退出，不给你连堆第二个样本的机会。
 
 ```bash
-python lpe_harness.py run --poc ./poc/xxx --timeout 120
+python scripts/lpe_harness.py run --poc ./poc/cve-2026-98260/timer/timer_myron --timeout 120
 ```
 
-PoC 的编写契约（`k90_post.h`）：拿到任意写 / cred 覆写后，调用一次 `k90_post()`。它会：
+PoC 的编写契约（`src/k90_post.h`）：拿到任意写 / cred 覆写后，调用一次 `k90_post()`。它会：
 1. 校验 `getuid()==0`
 2. 写 `/data/local/tmp/.k90root`，`chown 0:0` —— 这是外部唯一可信的判活信号
 3. 双 fork + `setsid` 起 `su_min --serve`，脱离 adb 会话
@@ -357,9 +383,9 @@ PoC 的编写契约（`k90_post.h`）：拿到任意写 / cred 覆写后，调�
 harness 的判定逻辑：`ls -l .k90root` 的属主是 `root` → PASS。shell 进程写不出 root 属主的文件，
 所以这个判据骗不了人。
 
-成功率拆解（针对本机）：
+11-18 当时的概率拆解（保留作评估方法论；11-19 实际命中，五个前置全部为真）：
 
-| 前置 | 概率 |
+| 前置 | 当时的估计 |
 |---|---|
 | 存在未修补的内核漏洞 | 40%（补丁到 2026-10，但内核旁路漏洞常年存在） |
 | 该漏洞有公开可用 PoC | 15% |
@@ -367,6 +393,10 @@ harness 的判定逻辑：`ls -l .k90root` 的属主是 `root` → PASS。shell 
 | PoC 能绕过 `init_on_alloc`（堆喷布局） | 50% |
 | 偏移匹配本机 `6.12.69` 构建 | 60% |
 | **连乘** | **约 0.5~1.5%** |
+
+实际发生的是：CVE-2026-98260 有公开 PoC（`timer`），`kbuilds/` 里已经有本机
+`g43b5ab7e247d` 的 profile，唯一的真问题是 `pcp-prime` 参数——8192 打 order-1 页永远
+`drained=0`，改成 65536 才命中。这一步的细节见第七节。
 
 ### Phase 5 —— 软重启保活（root 到手后才能做）
 
@@ -378,8 +408,9 @@ harness 的判定逻辑：`ls -l .k90root` 的属主是 `root` → PASS。shell 
 补丁清零。
 
 ```bash
-# 推上去
-adb push softreboot_guard.sh su_min /data/local/tmp/
+# 推上去（脚本在 scripts/device/，su_min 是 scripts/build.sh su_min.c 的产物）
+adb push scripts/device/softreboot_guard.sh /data/local/tmp/
+adb push bin/su_min /data/local/tmp/
 adb shell chmod 755 /data/local/tmp/softreboot_guard.sh /data/local/tmp/su_min
 
 # 起通道
@@ -402,7 +433,7 @@ adb shell "/data/local/tmp/su_min --sock /data/local/tmp/.k90d --cmd 'sh /data/l
 脚本里已经实现了这条 fallback。
 
 风险：`kill system_server` 会丢未保存的应用状态，正在录音/下载的任务会中断。
-验证：`verify.py` 里「内核未重启过」应通过（`uptime` 单调递增），「root marker 属主 root」应通过。
+验证：`scripts/verify.py` 里「内核未重启过」应通过（`uptime` 单调递增），「root marker 属主 root」应通过。
 
 ---
 
@@ -448,18 +479,34 @@ park 一堆 zombie，硬重启即可清干净。
 
 ## 五、验证方法
 
-分四层，每层独立可验：
+### 当前链路（KernelSU）的三条硬判据
+
+```bash
+adb shell su -c 'id'                            # uid=0, context=u:r:ksu:s0
+adb shell getenforce                            # Enforcing
+adb shell "ps -A -o NAME | grep zn-nsdaemon"    # ≥1，Zygisk 已注入 zygote
+```
+
+第三条是隐藏是否生效的唯一可信信号。**不要用 `zygiskd status` 的 `zygote_states` 判断**——
+守护进程重启后它归零，但注入仍在（此时开 Ruru 依然全绿）。
+
+功能级复核：开 Ruru（`com.byxiaorun.detector`），环境检测、四类 PM 查询、Libc / Syscall
+文件检查、Xposed、LSPatch、Magisk 应全部「未发现」；只剩开发者选项 / USB 调试为「可疑」。
+
+### 分四层验收（`su_min` 通道链，历史）
+
+11-19 之前走的是 `su_min` 常驻 socket 通道，那套验收留在这里作参考：
 
 **L1 —— 边界未越（任何时候都要通过）**
 ```bash
-python verify.py
+python scripts/verify.py
 ```
 必须全 PASS：`BL 仍上锁`、`AVB 仍 green`、`verity 未关闭`、`构建指纹未变`、`应用数量未变`、
 `/data 仍 rw 且 f2fs`、`内核未重启过`。
 
 **L2 —— 通道可用**
 ```bash
-python lpe_harness.py rootcheck --cmd "id; getenforce"
+python scripts/lpe_harness.py rootcheck --cmd "id; getenforce"
 ```
 期望：`uid=0(root) gid=0(root)`，且 `[k90d rc=0]`。
 
@@ -474,7 +521,7 @@ adb shell "ps -A -o PID,PPID,UID,NAME | grep su_min"
 adb shell "cat /proc/uptime"          # 记下 T1
 # 执行 softreboot
 adb shell "cat /proc/uptime"          # T2 必须 >= T1，回退就是硬重启了
-python lpe_harness.py status
+python scripts/lpe_harness.py status
 ```
 `marker` 属主仍为 root、`su_sock` 仍在、`kallsyms首行` 高位非零 —— 三条同时成立才算保住。
 
@@ -487,12 +534,69 @@ python lpe_harness.py status
 adb shell "/data/local/tmp/su_min --sock /data/local/tmp/.k90d --cmd 'sh /data/local/tmp/softreboot_guard.sh unarm'"
 
 # 解冻被冻结的应用
-python adbplus.py thaw --pkg <包名>
+python scripts/adbplus.py thaw --pkg <包名>
 
 # 彻底还原：硬重启一次即可，内核补丁随之清零，系统回到原状
 adb reboot
 ```
 因为全程没有写任何只读分区、没有动 AVB、没有改 verity，回滚成本就是一次重启。
+
+---
+
+## 七、2026-12-01 复现：root 重建 + 隐藏环境（Zygisk/Shamiko 注入链）
+
+设备在 2026-12-01 04:27 硬重启过一次，`/dev/su_min`、`/dev/.k90d2` 全部消失（LKM 只在内存）。
+本轮按 docs/SUCCESS.md 的第三条路（`timer2 fake` → `ksud late-load`）重建，并补上"隐藏层必须靠 Zygisk 注入"这一环。
+
+### 实测链路
+
+```bash
+# 1. 提权（timer2 带 g43b5ab7e247d profile，直接可用）
+adb shell 'cd /data/local/tmp && setsid taskset f ./timer2 fake > t.log 2>&1 </dev/null &'
+# 日志出现 KSU_LOADED 即成功；随后 su -c id 得 uid=0 context=u:r:ksu:s0
+
+# 2. 隐藏层（关键，缺这步 Shamiko 等于没装）
+#    post-fs-data 必须后台起，否则 adb shell 会挂住（见下面第 2 个坑）
+su -c 'export ZYGISK_ENABLED=1; (setsid /data/adb/ksu/bin/ksud post-fs-data >/dev/null 2>&1 </dev/null &)'
+sleep 12
+su -c '/data/adb/modules/zygisksu/bin/zygiskd start'
+
+# 3. 让 Zygisk 注入新 zygote（内核不重载，root 保留）
+su -c 'ksud soft-reboot'
+```
+
+### 两个新踩到的坑
+
+1. **`zygote_states` 不能当判据。** 守护进程重启后这个计数归零，但注入其实还在——
+   此时开 Ruru 仍然全绿。真正的判据是 `ps -A -o NAME | grep zn-nsdaemon`（zygote 的
+   mount-namespace 守护），它在就说明 Zygisk 在。
+2. **`ksud post-fs-data` 会阻塞。** `zygiskd daemon` 是前台进程，直接调会让 adb shell 挂住；
+   必须 `setsid ... &` 后台起，并且不要再手动跑 `ksud services`（service 阶段会调
+   `zygiskd exit`，守护直接退出，`.abort_msg` 里留一行 "User requested to exit!"）。
+
+### 隐藏当前状态（Ruru v1.1.1 实测）
+
+| 检测项 | 结果 |
+|---|---|
+| 环境检测 / PM 命令查询 / PM 常规 API / PM 混合 API / PM 主界面 | 未发现 |
+| Libc 文件检查 / Syscall 文件检查 | 未发现（`/system/bin/su` 对应用不可见） |
+| Xposed 模块 / LSPatch 软件 / Magisk 软件 | 未发现 |
+| 开发者选项 / USB 调试 | 可疑（adb 本身带来的，不影响 root 判定） |
+
+生效机制：Zygisk Next 1.5.2 以匿名内存注入 zygote（`memory_type=1`、`linker=1`），
+Shamiko v1.2.5 以白名单模式运行——**所有没被 KSU 授权的应用都看不到 su / 模块挂载 / 管理器包名**。
+所以对汽水音乐（`com.luna.music`）不需要单独配置，只要别给它 root 授权。
+注意：本轮设备上**没有安装**汽水音乐，无法逐项验证它自己的检测项。
+
+### 一键武装
+
+```bash
+bash arm.sh              # 硬重启后跑一次：提权 → 起 zygiskd → 必要时软重启 → 验收
+bash arm.sh --no-reboot  # 只报告，不自动软重启
+```
+
+脚本幂等：已有 root 就跳过利用，已注入就不重启。`TMP` 变量不能用（adb.exe 会把它当临时目录），
+脚本里设备侧路径统一用 `DT`。
 
 ---
 
@@ -549,6 +653,8 @@ k90-temp-root/
 │   ├── build.sh               NDK 交叉编译（-static，避开 linker namespace）
 │   ├── cleanup_traces.sh      清设备侧可读痕迹
 │   ├── stage1/2.sh            手工排障用的分阶段脚本（Zygisk 守护启动）
+│   ├── scan_labels.sh         批量读 APK label（按应用名反查包名，排障用）
+│   ├── susp_labels.sh         只查可疑随机包名应用
 │   ├── device/                推到设备上跑的脚本（softreboot_guard、cmds、tcmd）
 │   └── legacy/                旧版 KSU 管理器的一键脚本
 ├── src/                       可编译源码
@@ -562,67 +668,11 @@ k90-temp-root/
 │   └── images/                boot/init_boot/kernel/kallsyms（100MB+，已 gitignore）
 ├── docs/
 │   ├── img/                   README 用的截图
-│   ├── legacy-img/            11 月那轮的全过程截图
+│   ├── legacy-img/            11 月那轮的关键截图（5 张）
 │   ├── SUCCESS.md             11-19 首次跑通 KernelSU 的记录
 │   └── README-legacy.md       旧版 README
 ├── bin/                       交叉编译产物（已 gitignore）
 ├── out/                       kernel_config / recon / verify_baseline
-├── vendor/                    KernelSU 管理器 APK 与 libksud（已 gitignore）
+├── vendor/                    KernelSU 管理器 APK、libksud、旧 APK 解包产物（已 gitignore）
 └── ndk/                       NDK r27c 工具链（3GB，已 gitignore）
 ```
-
-
----
-
-## 七、2026-12-01 复现：root 重建 + 隐藏环境（Zygisk/Shamiko 注入链）
-
-设备在 2026-12-01 04:27 硬重启过一次，`/dev/su_min`、`/dev/.k90d2` 全部消失（LKM 只在内存）。
-本轮按 SUCCESS.md 的第三条路（`timer2 fake` → `ksud late-load`）重建，并补上"隐藏层必须靠 Zygisk 注入"这一环。
-
-### 实测链路
-
-```bash
-# 1. 提权（timer2 带 g43b5ab7e247d profile，直接可用）
-adb shell 'cd /data/local/tmp && setsid taskset f ./timer2 fake > t.log 2>&1 </dev/null &'
-# 日志出现 KSU_LOADED 即成功；随后 su -c id 得 uid=0 context=u:r:ksu:s0
-
-# 2. 隐藏层（关键，缺这步 Shamiko 等于没装）
-su -c 'export ZYGISK_ENABLED=1; /data/adb/ksu/bin/ksud post-fs-data'
-su -c '/data/adb/modules/zygisksu/bin/zygiskd start'
-
-# 3. 让 Zygisk 注入新 zygote（内核不重载，root 保留）
-su -c 'ksud soft-reboot'
-```
-
-### 两个新踩到的坑
-
-1. **`zygote_states` 不能当判据。** 守护进程重启后这个计数归零，但注入其实还在——
-   此时开 Ruru 仍然全绿。真正的判据是 `ps -A -o NAME | grep zn-nsdaemon`（zygote 的
-   mount-namespace 守护），它在就说明 Zygisk 在。
-2. **`ksud post-fs-data` 会阻塞。** `zygiskd daemon` 是前台进程，直接调会让 adb shell 挂住；
-   必须 `setsid ... &` 后台起，并且不要再手动跑 `ksud services`（service 阶段会调
-   `zygiskd exit`，守护直接退出，`.abort_msg` 里留一行 "User requested to exit!"）。
-
-### 隐藏当前状态（Ruru v1.1.1 实测）
-
-| 检测项 | 结果 |
-|---|---|
-| 环境检测 / PM 命令查询 / PM 常规 API / PM 混合 API / PM 主界面 | 未发现 |
-| Libc 文件检查 / Syscall 文件检查 | 未发现（`/system/bin/su` 对应用不可见） |
-| Xposed 模块 / LSPatch 软件 / Magisk 软件 | 未发现 |
-| 开发者选项 / USB 调试 | 可疑（adb 本身带来的，不影响 root 判定） |
-
-生效机制：Zygisk Next 1.5.2 以匿名内存注入 zygote（`memory_type=1`、`linker=1`），
-Shamiko v1.2.5 以白名单模式运行——**所有没被 KSU 授权的应用都看不到 su / 模块挂载 / 管理器包名**。
-所以对汽水音乐（`com.luna.music`）不需要单独配置，只要别给它 root 授权。
-注意：本轮设备上**没有安装**汽水音乐，无法逐项验证它自己的检测项。
-
-### 一键武装
-
-```bash
-bash arm.sh              # 硬重启后跑一次：提权 → 起 zygiskd → 必要时软重启 → 验收
-bash arm.sh --no-reboot  # 只报告，不自动软重启
-```
-
-脚本幂等：已有 root 就跳过利用，已注入就不重启。`TMP` 变量不能用（adb.exe 会把它当临时目录），
-脚本里设备侧路径统一用 `DT`。
