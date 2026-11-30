@@ -34,6 +34,7 @@ for a in "$@"; do
 done
 
 # ---------- 0. 设备 ----------
+command -v "$ADB" >/dev/null 2>&1 || die "找不到 adb（用 ADB=/path/to/adb bash arm.sh 指定）"
 "$ADB" start-server >/dev/null 2>&1
 ok=0
 for i in 1 2 3 4 5 6; do
@@ -46,7 +47,7 @@ REL=$(sh_ 'uname -r')
 say "kernel: $REL"
 case "$REL" in
     6.12.69-android16-6-g43b5ab7e247d*) ;;
-    *) say "警告：内核不是 timer2 内置的 profile，e98260 链需要另做 profile" ;;
+    *) say "警告：内核不是 timer2 内置的 profile（g43b5ab7e247d），利用链需要另做 profile，隐藏层部分仍可用" ;;
 esac
 
 is_root() { [ "$(root_ 'id -u' | head -1)" = "0" ]; }

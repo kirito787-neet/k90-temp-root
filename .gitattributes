@@ -1,0 +1,18 @@
+# 统一换行：源码与脚本一律 LF，否则在 Linux/macOS 上 shebang 会带 \r
+* text=auto eol=lf
+*.sh    text eol=lf
+*.py    text eol=lf
+*.md    text eol=lf
+*.c     text eol=lf
+*.h     text eol=lf
+*.json  text eol=lf
+.gitignore     text eol=lf
+.gitattributes text eol=lf
+
+# 二进制不做换行转换
+*.png  binary
+*.apk  binary
+*.img  binary
+*.zip  binary
+poc/cve-2026-98260/timer/timer         binary
+poc/cve-2026-98260/timer/timer_myron   binary

@@ -15,7 +15,10 @@ import time
 from pathlib import Path
 from typing import Iterable, Sequence
 
-ROOT = Path(__file__).resolve().parent
+# 脚本现在住在 scripts/ 下，仓库根是它的父目录。
+# 用 name 判断而不是硬编码层级，脚本挪位置也不会再指向 scripts/out。
+_HERE = Path(__file__).resolve().parent
+ROOT = _HERE.parent if _HERE.name == "scripts" else _HERE
 OUT = ROOT / "out"
 OUT.mkdir(exist_ok=True)
 

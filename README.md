@@ -493,7 +493,22 @@ adb shell "ps -A -o NAME | grep zn-nsdaemon"    # ≥1，Zygisk 已注入 zygote
 功能级复核：开 Ruru（`com.byxiaorun.detector`），环境检测、四类 PM 查询、Libc / Syscall
 文件检查、Xposed、LSPatch、Magisk 应全部「未发现」；只剩开发者选项 / USB 调试为「可疑」。
 
-### 分四层验收（`su_min` 通道链，历史）
+### 一键验收
+
+```bash
+python scripts/verify.py              # 自动识别当前是哪条链
+python scripts/verify.py --baseline   # 换机或大改后重落基线
+```
+
+它会先做与链路无关的边界检查（BL / AVB / verity / 构建指纹 / 应用数量 / `/data` 挂载），
+再按链路分流：KSU 链查 su、domain、SELinux、`kernelsu` 模块、`zn-nsdaemon`；
+`su_min` 链的六项直接标 SKIP。当前实测 18/18 通过。
+
+基线在 `out/verify_baseline.json`（2026-12-01 落定，928 个应用）。11-18 那份原始基线
+留在 `out/verify_baseline-20261118.json`，那时候是 902 —— 差的 26 个是这半个月自己装的，
+不是越界。换机或大批装应用后记得重落一次，否则「应用数量未变」会一直红。
+
+### L1~L4（`su_min` 链的原始四层，历史）
 
 11-19 之前走的是 `su_min` 常驻 socket 通道，那套验收留在这里作参考：
 
@@ -644,6 +659,10 @@ k90-temp-root/
 ├── README.md                  本手册
 ├── AI-ROOT-GUIDE.md           给 AI 用的临时 root 操作说明（可整段喂给模型）
 ├── arm.sh                     一键武装：提权 → 起 zygiskd → 必要时软重启 → 验收
+├── LICENSE                    MIT（poc/ 下的第三方代码各自沿用原许可，见文件末尾）
+├── .gitignore                 NDK / 镜像 / 二进制产物 / APK 不入库
+├── .gitattributes             强制源码与脚本 LF，避免在 Linux 上 shebang 带 \r
+├── .github/workflows/lint.yml CI：py_compile + bash -n + 敏感串检查
 ├── scripts/                   主机侧工具
 │   ├── adbplus.py             uid 2000 能力最大化（grant/appops/freeze/wireless）
 │   ├── lpe_harness.py         LPE 流水线（probe/run/rootcheck/status，含 panic 检测）
@@ -672,7 +691,16 @@ k90-temp-root/
 │   ├── SUCCESS.md             11-19 首次跑通 KernelSU 的记录
 │   └── README-legacy.md       旧版 README
 ├── bin/                       交叉编译产物（已 gitignore）
-├── out/                       kernel_config / recon / verify_baseline
+├── out/                       kernel_config / recon / verify_baseline（含 11-18 原始基线副本）
 ├── vendor/                    KernelSU 管理器 APK、libksud、旧 APK 解包产物（已 gitignore）
 └── ndk/                       NDK r27c 工具链（3GB，已 gitignore）
 ```
+
+## 十、许可
+
+本仓库自有部分（README、脚本、`src/`）是 MIT，见 [`LICENSE`](LICENSE)。
+
+第三方部分沿用原许可：
+`poc/cve-2026-98260/timer/` 为 MIT（改编自 `woshigenm/CVE-2026-98260`），
+`poc/cve-2026-98260/tools/` 为 Apache-2.0（来自 `YuKongA/ghostlock-app`）。
+KernelSU 及其 `libksud.so` 归 KernelSU 项目所有，仅在本地 `vendor/` 存放，未入库。

@@ -1,0 +1,38 @@
+name: lint
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Python 语法
+        run: python -m py_compile scripts/*.py
+
+      - name: Shell 语法
+        run: |
+          bash -n arm.sh
+          for f in scripts/*.sh scripts/device/*.sh; do bash -n "$f"; done
+
+      - name: 敏感串检查（设备序列号 / 个人绝对路径）
+        run: |
+          set +e
+          hits=$(grep -rniE "df043723|Users.([A-Za-z0-9_]+).AppData" \
+                   --include=*.md --include=*.py --include=*.sh \
+                   --include=*.json --include=*.c --include=*.h \
+                   --exclude-dir=.git --exclude-dir=ndk .)
+          if [ -n "$hits" ]; then
+            echo "$hits"
+            echo "::error::发现未脱敏的设备序列号或个人路径"
+            exit 1
+          fi
+          echo "clean"

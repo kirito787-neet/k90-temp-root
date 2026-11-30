@@ -1,9 +1,9 @@
 {
-  "uptime": "1331.08",
+  "uptime": "4861.76",
   "flash_locked": "1",
   "vbstate": "green",
   "veritymode": "enforcing",
   "fingerprint": "Redmi/myron/myron:17/CP2A.260605.016/OS4.0.6.0.XPMCNXM:user/release-keys",
-  "n_packages": "902",
+  "n_packages": "928",
   "data_type": "/dev/block/dm-62 on /data type f2fs (rw,lazytime,seclabel,nosuid,nodev,noatime,background_gc=on,nogc_merge,discard,discard_unit=block,user_xattr,inline_xattr,acl,inline_data,inline_dentry,flush_merge,barrier,extent_cache,mode=adaptive,active_logs=6,reserve_root=32768,reserve_node=0,resuid=0,resgid=1065,inlinecrypt,alloc_mode=default,checkpoint_merge,fsync_mode=nobarrier,memory=normal,errors=continue,lookup_mode=perf)"
 }
