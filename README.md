@@ -510,8 +510,8 @@ hook，被检测的面反而变大。
 
 ### 真正的冲突点：汽水音乐 × LSPosed
 
-`/data/adb/lspd/config/modules_config.db` 里躺着 `me.bingyue.fuckqishui`（针对汽水音乐的
-Xposed 模块），当前 **enabled=0、scope 为空**，也就是完全没注入。这是对的，别去开：
+`/data/adb/lspd/config/modules_config.db` 里有一个针对汽水音乐的第三方 Xposed 模块
+（包名不展开），当前 **enabled=0、scope 为空**，也就是完全没注入。这是对的，别去开：
 
 - Shamiko 隐藏的是 **root 痕迹**（su、模块挂载、管理器包名），它不隐藏 Xposed 注入。
 - 一旦给这个模块勾上 `com.luna.music` 作用域，LSPosed 就会把 `liblspd` 和 Xposed 类塞进
