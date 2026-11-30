@@ -20,11 +20,11 @@ OUT = ROOT / "out"
 OUT.mkdir(exist_ok=True)
 
 # adb 查找顺序：环境变量 > 常见安装位置 > PATH
+_LOCALAPPDATA = os.environ.get("LOCALAPPDATA", "")
 _ADB_CANDIDATES = [
     os.environ.get("ADB"),
-    r"C:\Users\****\AppData\Local\Android\platform-tools\adb.exe",
-    r"C:\Users\****\AppData\Local\Android\Sdk\platform-tools\adb.exe",
-    r"H:\shuaji\Tools\adb.exe",
+    os.path.join(_LOCALAPPDATA, "Android", "platform-tools", "adb.exe") if _LOCALAPPDATA else None,
+    os.path.join(_LOCALAPPDATA, "Android", "Sdk", "platform-tools", "adb.exe") if _LOCALAPPDATA else None,
     "/usr/bin/adb",
     "/usr/local/bin/adb",
 ]

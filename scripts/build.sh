@@ -10,7 +10,7 @@
 #   ANDROID_NDK_HOME=/path/to/ndk ./build.sh all
 set -euo pipefail
 
-SDK="${ANDROID_SDK_ROOT:-${LOCALAPPDATA:-/c/Users/****/AppData/Local}/Android/Sdk}"
+SDK="${ANDROID_SDK_ROOT:-${LOCALAPPDATA:-$HOME/AppData/Local}/Android/Sdk}"
 API=35                      # 与设备 ro.build.version.sdk 对齐；低于设备版本也能跑，高则装不上
 
 find_ndk() {
