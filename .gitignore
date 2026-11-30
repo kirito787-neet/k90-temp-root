@@ -1,0 +1,25 @@
+# 二进制与编译产物（源码在 src/，用 scripts/build.sh 重编）
+bin/
+*.o
+*.so
+
+# NDK 工具链，约 3GB，不入库
+ndk/
+
+# 逆向素材：boot/init_boot 镜像、kernel、kallsyms 全量符号，100MB+
+poc/images/
+
+# 第三方 APK / KernelSU 安装包
+vendor/
+
+# 运行产物
+out/*.png
+out/*.xml
+out/*.db
+out/*.log
+
+# 缓存
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
