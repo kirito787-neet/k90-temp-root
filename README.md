@@ -66,6 +66,9 @@ kill 其他 uid / 加载内核模块 全部不行**。`ctl.*` 属性只能由 in
 一句话结论：**这台机器上「内核漏洞」这条路的期望成功率在 1~3%，而「ADB 权限阶梯」这条路是 100%。**
 能不能拿到真 root，不取决于代码写得好不好，取决于世界上有没有人放出匹配 `6.12.69 + 2026-10 补丁 + CFI/SCS` 的利用链。这是情报问题，不是工程问题。
 
+> 2026-12-01 更新：这条情报在 11-19 落地了。`CVE-2026-98260` 的 `timer fake` 链在本机实测跑通，
+> 现在的实际状态是「已拿到 `uid=0` + KernelSU LKM」，不再是概率问题。详见第七节。
+
 ---
 
 ## 零、本轮实测结果（2026-11-18，NDK r27c 编译，真机执行）
@@ -327,6 +330,9 @@ uid=2000 euid=2000
 
 ### Phase 4 —— 内核 LPE 执行（命中率 1~3%，**风险最高的一步**）
 
+> 12-01 说明：本机已命中，实际走的是 `timer2 fake`（fake cred + full caps → `ksud late-load`），
+> 不是本节最初的 `e98260 --target cred`。两者的区别与完整命令见第七节，本节保留作方法论记录。
+
 作用：用匹配的 PoC 拿 cred 覆写，落 root 通道。
 
 **先说清楚这一步为什么危险**：加固分 10/10 意味着错误利用的后果不是「失败」，而是
@@ -420,19 +426,23 @@ adb shell "/data/local/tmp/su_min --sock /data/local/tmp/.k90d --cmd 'sh /data/l
 
 ## 四、全程前提条件
 
+2026-12-01 05:38 逐条复核的结果（原表是 11-18 的，第 4~8 条当时全是"未确认 / 未满足"）：
+
 | # | 前提 | 当前状态 | 不满足的后果 |
 |---|---|---|---|
-| 1 | USB 调试开启并已授权本机 | ✅ 已满足（`adb devices` 有 `df****23`） | 全部流程无法开始 |
-| 2 | BL 保持上锁 | ✅ `flash.locked=1` | 若已解锁，直接走 Magisk，本方案无意义 |
+| 1 | USB 调试开启并已授权本机 | ✅ 已满足（`adb devices` 有 `df****23`，state=device） | 全部流程无法开始 |
+| 2 | BL 保持上锁 | ✅ `flash.locked=1`，`verifiedbootstate=green`，`veritymode=enforcing` | 若已解锁，直接走 Magisk，本方案无意义 |
 | 3 | `/data/local/tmp` 可执行 | ✅ 实测 `EXEC_OK` | 无法投放任何 elf |
-| 4 | 设备屏幕可操作（授权弹窗、锁屏解锁） | 需人工确认 | 软重启后可能卡在锁屏，通道取不到 |
-| 5 | NDK 已安装 | ❌ 未安装 | Phase 3/4 无法编译 |
-| 6 | 电池 > 40% 且**不要**在软重启中途断电 | 需人工确认 | 断电 = 硬重启 = root 丢失 |
-| 7 | 接受「panic 即重启」这一不可控风险 | 需人工确认 | 违反你的核心约束 |
-| 8 | 有一个匹配的内核 PoC | ❌ 无 | Phase 4 无法开始，成功率按 1~3% 计 |
+| 4 | 设备屏幕可操作 | ✅ 已确认：`mWakefulness=Awake`、`mDreamingLockscreen=false`，本轮多次 `am start` / 点击 / 截图均正常 | 软重启后可能卡在锁屏，通道取不到 |
+| 5 | NDK 已安装 | ✅ `ndk/android-ndk-r27c`（27.2.12479018），实测可编出 2.2MB 静态 `su_min`；用时 `export ANDROID_NDK_HOME=H:/shuaji/k90-temp-root/ndk/android-ndk-r27c` | Phase 3/4 无法编译 |
+| 6 | 电池 > 40% 且**不要**在软重启中途断电 | ✅ `level=98`，USB 供电中（`status=2` charging） | 断电 = 硬重启 = root 丢失 |
+| 7 | 接受「panic 即重启」这一风险 | ✅ 已实测跑通：`timer2 fake` 一次成功出 `KSU_LOADED`；失败形态是 **park + 持有 zombie**（不 panic），只有手动 kill 才会 panic | 需要硬重启，root 丢失 |
+| 8 | 有一个匹配的内核 PoC | ✅ 有：`poc/cve-2026-98260`，`kbuilds/` 已内置本机 `6.12.69-android16-6-g43b5ab7e247d-abogki561813157-4k` profile，设备侧 `/data/local/tmp/timer2` 为同一构建 | 无法开始，成功率按 1~3% 计 |
 
-第 7 条是这套方案的根本矛盾，必须自己权衡：**内核 LPE 的失败模式就是硬重启**。
-想彻底规避，只能放弃 P2/P3，只做 P0。
+第 7 条在 11-18 是"根本矛盾"——那时只有 `e98260 --target cred`，失败率高且路径不可控。
+12-01 换成 `timer2 fake`（fake cred + full caps → `ksud late-load`）之后，这条已经不是赌概率，
+而是**操作纪律问题**：唯一会把失败升级成 panic 的动作是 kill 掉利用进程。不 kill，最坏结果是
+park 一堆 zombie，硬重启即可清干净。
 
 ---
 
