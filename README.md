@@ -8,7 +8,7 @@
 |---|---|
 | ![KernelSU](docs/img/ksu-home.png) | ![Ruru](docs/img/ruru-clean.png) |
 
-上图是本机 2026-12-01 05:28 的实拍：管理器显示「工作中 [越狱模式] LKM」，内核
+上图是本机 2026-12-22 02:03 的实拍（KernelSU 3.3.2 / 32767-7）：管理器显示「工作中 [越狱模式] LKM」，内核
 `6.12.69-android16-6-g43b5ab7e247d`，SELinux 强制执行为开启；右侧检测器除「开发者选项 /
 USB 调试」两项（adb 本身带来的）之外全绿。截图对应的版本、命令与踩坑记录见第七、八节。
 
@@ -598,7 +598,7 @@ su -c 'ksud soft-reboot'
 | Xposed 模块 / LSPatch 软件 / Magisk 软件 | 未发现 |
 | 开发者选项 / USB 调试 | 可疑（adb 本身带来的，不影响 root 判定） |
 
-生效机制：Zygisk Next 1.5.2 以匿名内存注入 zygote（`memory_type=1`、`linker=1`），
+生效机制：Zygisk Next 1.5.3 以匿名内存注入 zygote（`memory_type=1`、`linker=1`），
 Shamiko v1.2.5 以白名单模式运行——**所有没被 KSU 授权的应用都看不到 su / 模块挂载 / 管理器包名**。
 所以对汽水音乐（`com.luna.music`）不需要单独配置，只要别给它 root 授权。
 注意：本轮设备上**没有安装**汽水音乐，无法逐项验证它自己的检测项。
@@ -613,6 +613,27 @@ bash arm.sh --no-reboot  # 只报告，不自动软重启
 脚本幂等：已有 root 就跳过利用，已注入就不重启。`TMP` 变量不能用（adb.exe 会把它当临时目录），
 脚本里设备侧路径统一用 `DT`。
 
+### 更新 KSU / 模块的注意事项（12-21 fastboot 事故）
+
+12-21 22:22-22:23 在管理器里把 Zygisk Next 更新到 1.5.3、LSPosed 更新到 2.2.3 后重启，
+设备卡在 fastboot 约 3 分钟：
+
+- `persist.init.svc.last_fatal_reboot_epoch = 1797863057`（22:24:17）—— init 记的一次 fatal reboot
+- `persist.sys.boot.reason.history` 下一条是 `reboot,1797863223`（22:27:03）—— 手动重启才回到系统
+- 回来时 `su` 已不存在（LKM 只在内存，重启即丢）
+
+原因：LKM 模式下 KSU 内核在内存。更新 Zygisk 类模块后若走的是软重启（设置里
+「使用软重启代替重启」开着），旧 zygiskd 与新替换的模块 so 不匹配，zygote 注入崩溃 →
+init 判 critical service 反复失败 → fatal reboot → 小米 bootloader 进 fastboot。
+
+纪律：
+
+1. 更新模块只做「安装 → `ksud post-fs-data` → `ksud soft-reboot`」，**不要点管理器的「重启」**。
+2. 更新内核（3.3.1 → 3.3.2）只能 `ksud unload` 后重跑 `arm.sh`；`unload` 会让设备重启一次、
+   root 丢失，属预期。
+3. 12-22 实测：装 3.3.2 APK → `ksud unload`（设备自动重启，正常进系统）→ `arm.sh` 重新武装，
+   late-load 自动用 APK 里新的 `libksud.so`（ksud 3.3.2 / uapi 7），管理器不再提示「需要更新内核」。
+
 ---
 
 ## 八、模块组合：哪些开、哪些关
@@ -623,11 +644,11 @@ hook，被检测的面反而变大。
 
 | 模块 | 功能 | 建议 | 理由 |
 |---|---|---|---|
-| `zygisksu` (Zygisk Next 1.5.2) | Zygisk 提供者 | **必开** | 全局唯一的 Zygisk 载体，其余四个都依赖它 |
+| `zygisksu` (Zygisk Next 1.5.3) | Zygisk 提供者 | **必开** | 全局唯一的 Zygisk 载体，其余四个都依赖它 |
 | `zygisk_shamiko` (v1.2.5) | 对应用隐藏 root | **必开** | 白名单模式，未授权应用看不到 su / 挂载 / 管理器包名，实测 Ruru 全绿 |
-| `zygisk_lsposed` (v2.2.2) | Xposed 框架 | 开 | 与 Shamiko 不同层，不冲突；但作用域里**别放汽水音乐**，见下 |
-| `playintegrityfix` (v4.9-inject) | Play Integrity 修复 | 开 | 依赖 Shamiko 提供隐藏，两者是配套关系，不冲突 |
-| `hma_oss_zygisk` (oss-177) | 应用列表伪装 | 可开 | 与 Shamiko 在 PM 层重叠，只在需要"对某 app 隐藏某几个 app"时才需要；没配模板等于空转 |
+| `zygisk_lsposed` (v2.2.3) | Xposed 框架 | 开 | 与 Shamiko 不同层，不冲突；但作用域里**别放汽水音乐**，见下 |
+| `playintegrityfix` (v4.10-inject-s) | Play Integrity 修复 | 开 | 依赖 Shamiko 提供隐藏，两者是配套关系，不冲突 |
+| `hma_oss_zygisk` (oss-179) | 应用列表伪装 | 可开 | 与 Shamiko 在 PM 层重叠，只在需要"对某 app 隐藏某几个 app"时才需要；没配模板等于空转 |
 | `bszip` (v02.20) | 悲伤压缩包环境隐藏 | **已关** | 与 Shamiko 完全重叠，且是 6.4MB 闭源二进制；关掉后 Ruru 仍全绿，证明冗余 |
 | `sogou_xiaomi` (v2.0) | 隐藏系统输入法以便换签名版 | 开 | 与下一行同一件事的二选一 |
 | `sogou_remove` (v1.0) | 同上（另一实现） | 保持关 | 两个一起开会重复挂载同一路径 |
